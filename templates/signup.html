@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HW5 Messenger - Sign Up</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="auth-page">
+  <main class="auth-panel">
+    <h1>Create Account</h1>
+    <p class="muted">Passwords are stored as PBKDF2 hashes in SQLite.</p>
+    <form method="post" action="/signup" class="auth-form">
+      <label>Username
+        <input name="username" autocomplete="username" required>
+      </label>
+      <label>Password
+        <input name="password" type="password" autocomplete="new-password" required>
+      </label>
+      <p class="error">{{error}}</p>
+      <button type="submit">Sign up</button>
+    </form>
+    <p class="switch-link">Already registered? <a href="/login">Log in</a></p>
+  </main>
+</body>
+</html>
+

@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HW5 Messenger</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div class="app-shell" data-user-id="{{user_id}}" data-username="{{username}}">
+    <aside class="sidebar">
+      <header class="account-header">
+        <div>
+          <h1>{{username}}</h1>
+          <p>@{{username}}</p>
+        </div>
+        <form method="post" action="/logout">
+          <button type="submit" class="secondary-button">Log out</button>
+        </form>
+      </header>
+      <p class="section-label">Chats</p>
+      <div id="userList" class="user-list"></div>
+      <button id="refreshUsers" class="refresh-button" type="button" title="Refresh contacts">Refresh</button>
+    </aside>
+
+    <main class="chat-panel">
+      <header class="chat-header">
+        <div class="peer-summary">
+          <div id="chatAvatar" class="avatar avatar-large muted-avatar">?</div>
+          <div>
+            <h2 id="chatTitle">Select a chat</h2>
+            <p id="chatSubtitle">Choose a user, Ollama, or the live stream room.</p>
+          </div>
+        </div>
+        <div class="header-tools">
+          <div class="weather-pill" id="weatherBox">Loading weather...</div>
+          <span id="connectionState" class="state-pill">Connecting</span>
+        </div>
+      </header>
+
+      <section id="messages" class="messages empty-state">
+        Select a chat to begin.
+      </section>
+
+      <form id="chatForm" class="composer">
+        <label class="attach-button" title="Attach a file">
+          <span>+</span>
+          <input id="fileInput" type="file" disabled>
+        </label>
+        <input id="messageInput" placeholder="Type a message..." autocomplete="off" disabled>
+        <button id="sendButton" class="send-button" type="submit" disabled aria-label="Send">Send</button>
+        <button id="uploadButton" class="upload-button" type="button" disabled>Upload selected file</button>
+      </form>
+    </main>
+  </div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
