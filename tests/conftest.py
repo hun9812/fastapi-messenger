@@ -30,6 +30,9 @@ class User:
     def contacts(self) -> list[dict]:
         return self.get("/api/users").json()["users"]
 
+    def sees_online(self, other: "User") -> bool:
+        return next(user["online"] for user in self.contacts() if user["id"] == other.id)
+
     def history(self, peer: "User | str") -> list[dict]:
         peer_id = peer if isinstance(peer, str) else peer.id
         return self.get(f"/api/history/{peer_id}").json()["messages"]

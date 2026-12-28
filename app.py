@@ -41,7 +41,41 @@ app = FastAPI(title="Messenger", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 sessions: dict[str, int] = {}
-online_connections: dict[int, WebSocket] = {}
+
+
+class Connections:
+    """The open WebSockets of each user. A user has one per browser tab."""
+
+    def __init__(self) -> None:
+        self._sockets: dict[int, set[WebSocket]] = {}
+
+    def add(self, user_id: int, websocket: WebSocket) -> None:
+        self._sockets.setdefault(user_id, set()).add(websocket)
+
+    def remove(self, user_id: int, websocket: WebSocket) -> None:
+        sockets = self._sockets.get(user_id, set())
+        sockets.discard(websocket)
+        if not sockets:
+            self._sockets.pop(user_id, None)
+
+    def is_online(self, user_id: int) -> bool:
+        return user_id in self._sockets
+
+    async def send(self, user_ids: set[int], event: dict[str, Any]) -> None:
+        """Send to every tab of these users. A broken tab must not stop the others."""
+        text = json.dumps(event)
+        for user_id in user_ids:
+            for websocket in list(self._sockets.get(user_id, ())):
+                try:
+                    await websocket.send_text(text)
+                except (RuntimeError, WebSocketDisconnect):
+                    self.remove(user_id, websocket)
+
+    async def broadcast(self, event: dict[str, Any]) -> None:
+        await self.send(set(self._sockets), event)
+
+
+connections = Connections()
 
 
 def now_iso() -> str:
@@ -250,8 +284,8 @@ def api_users(request: Request) -> JSONResponse:
         {
             "id": row["id"],
             "username": row["username"],
-            "subtitle": "Online" if row["id"] in online_connections else "Offline",
-            "online": row["id"] in online_connections,
+            "subtitle": "Online" if connections.is_online(row["id"]) else "Offline",
+            "online": connections.is_online(row["id"]),
             "is_self": row["id"] == current["id"],
             "is_ai": False,
         }
@@ -343,22 +377,7 @@ def insert_message(sender_id: int, receiver_id: int, content: str, file_id: int 
 
 
 async def deliver_message(message: dict[str, Any]) -> None:
-    payload = json.dumps({"type": "message", "message": message})
-    targets = {message["sender_id"], message["receiver_id"]}
-    for user_id in targets:
-        if user_id in online_connections:
-            await online_connections[user_id].send_text(payload)
-
-
-async def broadcast_users() -> None:
-    dead: list[int] = []
-    for user_id, websocket in online_connections.items():
-        try:
-            await websocket.send_text(json.dumps({"type": "users"}))
-        except RuntimeError:
-            dead.append(user_id)
-    for user_id in dead:
-        online_connections.pop(user_id, None)
+    await connections.send({message["sender_id"], message["receiver_id"]}, {"type": "message", "message": message})
 
 
 def safe_filename(filename: str) -> str:
@@ -482,8 +501,8 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
 
     await websocket.accept()
     user_id = int(user["id"])
-    online_connections[user_id] = websocket
-    await broadcast_users()
+    connections.add(user_id, websocket)
+    await connections.broadcast({"type": "users"})
 
     try:
         while True:
@@ -515,6 +534,5 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
     except (WebSocketDisconnect, RuntimeError):
         pass
     finally:
-        if online_connections.get(user_id) is websocket:
-            online_connections.pop(user_id, None)
-        await broadcast_users()
+        connections.remove(user_id, websocket)
+        await connections.broadcast({"type": "users"})

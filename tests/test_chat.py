@@ -23,13 +23,26 @@ def test_a_third_person_cannot_see_the_conversation(alice, bob, carol):
 
 
 def test_contacts_show_who_is_online(alice, bob):
-    def bob_is_online() -> bool:
-        return next(user["online"] for user in alice.contacts() if user["id"] == bob.id)
-
-    assert not bob_is_online()
+    assert not alice.sees_online(bob)
     with bob.connect() as socket:
         receive(socket, "users")
-        assert bob_is_online()
+        assert alice.sees_online(bob)
+
+
+def test_every_open_tab_gets_the_message(alice, bob):
+    with alice.connect() as from_alice, bob.connect() as first_tab, bob.connect() as second_tab:
+        from_alice.send_json({"type": "chat", "receiver": bob.id, "content": "hello"})
+        assert receive(first_tab)["message"]["content"] == "hello"
+        assert receive(second_tab)["message"]["content"] == "hello"
+
+
+def test_closing_one_tab_keeps_the_user_online(alice, bob):
+    with bob.connect() as first_tab:
+        receive(first_tab, "users")  # the first tab opened
+        with bob.connect():
+            receive(first_tab, "users")  # the second tab opened
+        receive(first_tab, "users")  # the second tab closed
+        assert alice.sees_online(bob)
 
 
 def test_ollama_answers_in_its_own_conversation(alice, monkeypatch):
