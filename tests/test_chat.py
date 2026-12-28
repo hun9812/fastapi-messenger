@@ -1,3 +1,5 @@
+import pytest
+
 import app as messenger
 from conftest import receive
 
@@ -76,3 +78,38 @@ def test_history_does_not_scan_every_message(alice, bob, statements):
     with messenger.db() as conn:
         plan = [row["detail"] for row in conn.execute("EXPLAIN QUERY PLAN " + query)]
     assert not any(step.startswith("SCAN m") for step in plan), plan
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "not json",
+        "[]",
+        '{"type": "chat", "content": "no receiver"}',
+        '{"type": "chat", "receiver": "nobody", "content": "hi"}',
+        '{"type": "chat", "receiver": 99999999999999999999, "content": "hi"}',
+        '{"type": "chat", "receiver": "ollama", "content": "\\ud83d"}',
+        b"binary",
+    ],
+    ids=[
+        "not JSON",
+        "not an object",
+        "no receiver",
+        "unknown receiver",
+        "receiver too large for SQLite",
+        "half an emoji",
+        "binary frame",
+    ],
+)
+def test_a_broken_message_is_refused_without_closing_the_connection(alice, bob, raw):
+    with alice.connect() as socket:
+        send = socket.send_bytes if isinstance(raw, bytes) else socket.send_text
+        send(raw)
+        receive(socket, "error")
+        socket.send_json({"type": "chat", "receiver": bob.id, "content": "still connected"})
+        assert receive(socket)["message"]["content"] == "still connected"
+
+
+def test_history_of_an_unknown_contact_is_not_found(alice):
+    for contact in ("abc", "999", "99999999999999999999"):
+        assert alice.get(f"/api/history/{contact}").status_code == 404

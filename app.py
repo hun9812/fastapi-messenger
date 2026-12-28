@@ -196,6 +196,17 @@ def get_user_by_id(user_id: int) -> sqlite3.Row | None:
         return conn.execute("SELECT id, username FROM users WHERE id = ?", (user_id,)).fetchone()
 
 
+def find_contact(contact: str) -> int | None:
+    """Turn a contact id sent by the browser into a user id, or None if there is no such contact."""
+    if contact == "ollama":
+        return OLLAMA_ID
+    try:
+        user = get_user_by_id(int(contact))
+    except (ValueError, OverflowError):
+        return None
+    return int(user["id"]) if user else None
+
+
 def create_session(user_id: int) -> str:
     token = uuid.uuid4().hex
     sessions[token] = user_id
@@ -344,12 +355,9 @@ def message_to_dict(row: sqlite3.Row) -> dict[str, Any]:
 def api_history(peer: str, request: Request) -> JSONResponse:
     current = require_user(request)
     current_id = int(current["id"])
-    if peer == "ollama":
-        peer_id = OLLAMA_ID
-    else:
-        peer_id = int(peer)
-        if not get_user_by_id(peer_id):
-            raise HTTPException(status_code=404, detail="User not found")
+    peer_id = find_contact(peer)
+    if peer_id is None:
+        raise HTTPException(status_code=404, detail="User not found")
     with db() as conn:
         rows = conn.execute(
             MESSAGE_QUERY
@@ -492,6 +500,46 @@ async def websocket_user(websocket: WebSocket) -> sqlite3.Row | None:
     return get_user_by_id(user_id)
 
 
+def parse_chat(raw: str | None) -> tuple[str, str]:
+    """Return the receiver and the content of a chat message. Raise ValueError if it is not one."""
+    try:
+        data = json.loads(raw)
+        if data["type"] != "chat":
+            raise ValueError("unknown message type")
+        receiver, content = str(data["receiver"]).strip(), str(data["content"]).strip()
+        content.encode()  # JSON can carry half an emoji, which SQLite cannot store
+    except (KeyError, TypeError) as exc:
+        raise ValueError("not a chat message") from exc
+    return receiver, content
+
+
+async def send_error(websocket: WebSocket, reason: str) -> None:
+    await websocket.send_text(json.dumps({"type": "error", "message": reason}))
+
+
+async def handle_chat(websocket: WebSocket, user_id: int, raw: str | None) -> None:
+    try:
+        receiver, content = parse_chat(raw)
+    except ValueError:
+        await send_error(websocket, "The server could not read that message.")
+        return
+    if not content:
+        return
+
+    receiver_id = find_contact(receiver)
+    if receiver_id is None:
+        await send_error(websocket, "Receiver not found.")
+        return
+    if receiver_id == user_id:
+        await send_error(websocket, "You cannot send a private message to yourself.")
+        return
+
+    await deliver_message(insert_message(user_id, receiver_id, content))
+    if receiver_id == OLLAMA_ID:
+        answer = await asyncio.to_thread(call_ollama, content)
+        await deliver_message(insert_message(OLLAMA_ID, user_id, answer, is_ai=True))
+
+
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket) -> None:
     user = await websocket_user(websocket)
@@ -506,31 +554,10 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
 
     try:
         while True:
-            raw = await websocket.receive_text()
-            data = json.loads(raw)
-            if data.get("type") != "chat":
-                continue
-            content = str(data.get("content", "")).strip()
-            receiver = str(data.get("receiver", "")).strip()
-            if not content:
-                continue
-
-            if receiver == "ollama":
-                user_message = insert_message(user_id, OLLAMA_ID, content)
-                await deliver_message(user_message)
-                answer = await asyncio.to_thread(call_ollama, content)
-                ai_message = insert_message(OLLAMA_ID, user_id, answer, is_ai=True)
-                await deliver_message(ai_message)
-            else:
-                receiver_id = int(receiver)
-                if not get_user_by_id(receiver_id):
-                    await websocket.send_text(json.dumps({"type": "error", "message": "Receiver not found."}))
-                    continue
-                if receiver_id == user_id:
-                    await websocket.send_text(json.dumps({"type": "error", "message": "You cannot send a private message to yourself."}))
-                    continue
-                message = insert_message(user_id, receiver_id, content)
-                await deliver_message(message)
+            event = await websocket.receive()
+            if event["type"] == "websocket.disconnect":
+                break
+            await handle_chat(websocket, user_id, event.get("text"))
     except (WebSocketDisconnect, RuntimeError):
         pass
     finally:
