@@ -102,7 +102,7 @@ void receiveLoop() {
 }
 
 int main(int argc, char* argv[]) {
-    std::string serverIp = "10.10.10.2";
+    std::string serverIp = "127.0.0.1";
     int port = 5000;
 
     if (argc >= 2) serverIp = argv[1];

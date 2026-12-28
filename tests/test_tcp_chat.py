@@ -1,3 +1,4 @@
+import os
 import socket
 import sqlite3
 import subprocess
@@ -34,7 +35,10 @@ def port(tmp_path):
     """Run the server in an empty folder and return its port."""
     with socket.create_server(("127.0.0.1", 0)) as free:
         port = free.getsockname()[1]
-    server = subprocess.Popen([sys.executable, SERVER, str(port)], cwd=tmp_path, stdout=subprocess.DEVNULL)
+    env = os.environ | {"LC_ALL": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0"}  # a system without UTF-8
+    server = subprocess.Popen(
+        [sys.executable, SERVER, str(port)], cwd=tmp_path, env=env, stdout=subprocess.DEVNULL
+    )
     for _ in range(100):
         try:
             socket.create_connection(("127.0.0.1", port)).close()
@@ -56,9 +60,24 @@ def test_signup_login_and_chat(port):
     assert dana.ask("LOGIN|dana|secret-1") == "OK|Login successful|Dana"
     assert alice.read() == "INFO|Dana joined the chat."
 
-    assert alice.ask("MSG|hello") == "CHAT|Alice Alice|hello"
+    assert alice.ask("MSG|안녕하세요") == "CHAT|Alice Alice|안녕하세요"
+    assert dana.read() == "INFO|Dana joined the chat."
+    assert dana.read() == "CHAT|Alice Alice|안녕하세요"
     alice.close()
     dana.close()
+
+
+def test_a_second_login_does_not_leave_the_first_user_online(port):
+    client = Client(port)
+    client.ask("LOGIN|alice|alice123")
+    client.read()
+    assert client.ask("LOGIN|bob|bob123").startswith("ERROR|")
+    client.close()
+
+    time.sleep(0.2)
+    again = Client(port)
+    assert again.ask("LOGIN|alice|alice123").startswith("OK|")
+    again.close()
 
 
 def test_equal_passwords_get_different_hashes(port, tmp_path):

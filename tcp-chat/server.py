@@ -162,7 +162,8 @@ def handle_client(client_sock, client_addr):
         send_line(client_sock, "INFO|Use SIGNUP or LOGIN first")
         send_line(client_sock, "READY")
 
-        client_file = client_sock.makefile("r")
+        # Without an encoding Python uses the one of the system, which is not UTF-8 on Korean Windows.
+        client_file = client_sock.makefile("r", encoding="utf-8", errors="replace")
 
         while True:
             line = client_file.readline()
@@ -187,6 +188,10 @@ def handle_client(client_sock, client_addr):
                 send_line(client_sock, reply)
 
             elif cmd == "LOGIN":
+                if username is not None:
+                    send_line(client_sock, "ERROR|Already logged in on this connection")
+                    continue
+
                 if len(parts) != 3:
                     send_line(client_sock, "ERROR|Usage: LOGIN|username|password")
                     continue
@@ -241,6 +246,8 @@ def handle_client(client_sock, client_addr):
 
 
 def main():
+    # Printing a message that the console cannot show would raise an error and end that connection.
+    sys.stdout.reconfigure(errors="backslashreplace")
     init_db()
 
     server_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)

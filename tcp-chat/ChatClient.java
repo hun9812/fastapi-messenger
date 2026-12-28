@@ -1,5 +1,6 @@
 import java.io.*;
 import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 import java.util.Scanner;
 
 public class ChatClient {
@@ -72,7 +73,7 @@ public class ChatClient {
     }
 
     public static void main(String[] args) {
-        String serverIp = "10.10.10.2";
+        String serverIp = "127.0.0.1";
         int serverPort = 5000;
 
         if (args.length >= 1) serverIp = args[0];
@@ -80,8 +81,10 @@ public class ChatClient {
 
         try (
             Socket socket = new Socket(serverIp, serverPort);
-            BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream()));
-            PrintWriter out = new PrintWriter(socket.getOutputStream(), true);
+            BufferedReader in = new BufferedReader(
+                new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+            PrintWriter out = new PrintWriter(
+                new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8), true);
             Scanner scanner = new Scanner(System.in)
         ) {
             Thread receiver = new Thread(() -> {
@@ -91,9 +94,10 @@ public class ChatClient {
                         handleServerMessage(line);
                     }
                 } catch (IOException e) {
-                    if (running) safePrint("[INFO] Connection closed.");
-                    running = false;
+                    // handled below, like a connection the server closed normally
                 }
+                if (running) safePrint("[INFO] Connection closed. Press Enter to exit.");
+                running = false;
             });
             receiver.setDaemon(true);
             receiver.start();
@@ -144,7 +148,9 @@ public class ChatClient {
                 System.out.print(displayName + "> ");
                 String input = scanner.nextLine().trim();
 
-                if (input.equals("/list")) {
+                if (!running) {
+                    break;
+                } else if (input.equals("/list")) {
                     out.println("LIST");
                 } else if (input.equals("/quit")) {
                     out.println("QUIT");
