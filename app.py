@@ -6,6 +6,7 @@ import html
 import json
 import os
 import secrets
+import shutil
 import sqlite3
 import uuid
 from collections import defaultdict
@@ -13,7 +14,7 @@ from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager, suppress
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 from urllib import error as urlerror
 from urllib import parse, request
 
@@ -31,6 +32,7 @@ STATIC_DIR = BASE_DIR / "static"
 
 SESSION_COOKIE = "messenger_session"
 SESSION_LIFETIME = timedelta(days=7)
+MAX_UPLOAD_MB = 10
 OLLAMA_ID = 0
 OLLAMA_NAME = "Ollama"
 
@@ -438,18 +440,30 @@ def safe_filename(filename: str) -> str:
     return base or "uploaded-file"
 
 
-@app.post("/api/upload/{receiver_id}")
-async def upload_file(receiver_id: int, request: Request, file: UploadFile = File(...)) -> JSONResponse:
+def store_upload(source: BinaryIO) -> str:
+    """Copy an upload to the upload folder and return its name there.
+
+    The name does not include the original one: a long Korean file name takes
+    more than the 255 bytes a file system allows.
+    """
+    stored_name = uuid.uuid4().hex
+    with (UPLOAD_DIR / stored_name).open("wb") as target:
+        shutil.copyfileobj(source, target)
+    return stored_name
+
+
+@app.post("/api/upload/{receiver}")
+async def upload_file(receiver: str, request: Request, file: UploadFile = File(...)) -> JSONResponse:
     current = require_user(request)
     sender_id = int(current["id"])
-    if receiver_id == OLLAMA_ID or not get_user_by_id(receiver_id):
+    receiver_id = find_contact(receiver)
+    if receiver_id is None or receiver_id == OLLAMA_ID:
         raise HTTPException(status_code=400, detail="Files can only be sent to registered users.")
+    if file.size > MAX_UPLOAD_MB * 1024 * 1024:
+        raise HTTPException(status_code=413, detail=f"Files can be up to {MAX_UPLOAD_MB} MB.")
 
     original_name = safe_filename(file.filename or "uploaded-file")
-    stored_name = f"{uuid.uuid4().hex}_{original_name}"
-    stored_path = UPLOAD_DIR / stored_name
-    data = await file.read()
-    stored_path.write_bytes(data)
+    stored_name = await asyncio.to_thread(store_upload, file.file)
 
     with db() as conn:
         cur = conn.execute(
@@ -457,7 +471,7 @@ async def upload_file(receiver_id: int, request: Request, file: UploadFile = Fil
             INSERT INTO files (sender_id, receiver_id, original_name, stored_name, mime_type, size, created_at)
             VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
-            (sender_id, receiver_id, original_name, stored_name, file.content_type, len(data), now_iso()),
+            (sender_id, receiver_id, original_name, stored_name, file.content_type, file.size, now_iso()),
         )
         file_id = int(cur.lastrowid)
 

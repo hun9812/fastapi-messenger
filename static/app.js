@@ -217,7 +217,8 @@ uploadButton.addEventListener("click", async () => {
   body.append("file", fileInput.files[0]);
   const response = await fetch(`/api/upload/${selectedPeer}`, { method: "POST", body });
   if (!response.ok) {
-    alert("File upload failed.");
+    const { detail } = await response.json().catch(() => ({}));
+    alert(detail || "File upload failed.");
     return;
   }
   fileInput.value = "";
