@@ -1,4 +1,4 @@
-fastapi
-uvicorn
-python-multipart
-websockets
+fastapi==0.169.1
+python-multipart==0.0.37
+uvicorn==0.58.0
+websockets==17.4

@@ -7,6 +7,8 @@ import json
 import os
 import sqlite3
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -28,7 +30,14 @@ SESSION_COOKIE = "messenger_session"
 OLLAMA_ID = 0
 OLLAMA_NAME = "Ollama"
 
-app = FastAPI(title="Messenger")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    init_db()
+    yield
+
+
+app = FastAPI(title="Messenger", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 sessions: dict[str, int] = {}
@@ -79,11 +88,6 @@ def init_db() -> None:
             );
             """
         )
-
-
-@app.on_event("startup")
-def on_startup() -> None:
-    init_db()
 
 
 def hash_password(password: str) -> str:
