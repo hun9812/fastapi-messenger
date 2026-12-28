@@ -1,19 +1,33 @@
-import socket
-import threading
-import sqlite3
 import hashlib
+import hmac
+import os
+import socket
+import sqlite3
+import sys
+import threading
 
 HOST = "0.0.0.0"
-PORT = 5000
+PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 5000
 DB_FILE = "chat_users.db"
+HASH_ITERATIONS = 200_000
 
 db_lock = threading.Lock()
 online_users = {}
 online_lock = threading.Lock()
 
 
-def md5_hash(text):
-    return hashlib.md5(text.encode()).hexdigest()
+def derive_key(password, salt):
+    return hashlib.pbkdf2_hmac("sha256", password.encode(), salt, HASH_ITERATIONS)
+
+
+def hash_password(password):
+    salt = os.urandom(16)
+    return f"{salt.hex()}${derive_key(password, salt).hex()}"
+
+
+def check_password(password, stored):
+    salt, _, key = stored.partition("$")
+    return hmac.compare_digest(derive_key(password, bytes.fromhex(salt)), bytes.fromhex(key))
 
 
 def send_line(sock, text):
@@ -33,17 +47,17 @@ def init_db():
     conn.commit()
 
     samples = [
-        ("alice", "Alice Alice", md5_hash("alice123")),
-        ("bob", "Bob Bob", md5_hash("bob123")),
-        ("mina", "Mina Mina", md5_hash("mina123")),
+        ("alice", "Alice Alice", "alice123"),
+        ("bob", "Bob Bob", "bob123"),
+        ("mina", "Mina Mina", "mina123"),
     ]
 
-    for username, display_name, pw_hash in samples:
+    for username, display_name, password in samples:
         cur.execute("SELECT username FROM users WHERE username = ?", (username,))
         if cur.fetchone() is None:
             cur.execute(
                 "INSERT INTO users (username, display_name, password_hash_hex) VALUES (?, ?, ?)",
-                (username, display_name, pw_hash)
+                (username, display_name, hash_password(password))
             )
 
     conn.commit()
@@ -54,6 +68,7 @@ def init_db():
 
 
 def signup(username, password, display_name):
+    password_hash = hash_password(password)
     with db_lock:
         conn = sqlite3.connect(DB_FILE)
         cur = conn.cursor()
@@ -64,7 +79,7 @@ def signup(username, password, display_name):
 
         cur.execute(
             "INSERT INTO users (username, display_name, password_hash_hex) VALUES (?, ?, ?)",
-            (username, display_name, md5_hash(password))
+            (username, display_name, password_hash)
         )
         conn.commit()
         conn.close()
@@ -87,7 +102,7 @@ def login(username, password, sock):
         return False, None, "ERROR|User does not exist"
 
     display_name, stored_hash = row
-    if stored_hash != md5_hash(password):
+    if not check_password(password, stored_hash):
         return False, None, "ERROR|Invalid password"
 
     with online_lock:
@@ -122,7 +137,7 @@ def broadcast_info(message):
     for sock in sockets:
         try:
             send_line(sock, f"INFO|{message}")
-        except:
+        except OSError:
             pass
 
 
@@ -132,7 +147,7 @@ def broadcast_chat(display_name, message):
     for sock in sockets:
         try:
             send_line(sock, f"CHAT|{display_name}|{message}")
-        except:
+        except OSError:
             pass
 
 
