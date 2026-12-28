@@ -55,3 +55,11 @@ def test_a_longer_history_does_not_need_more_queries(alice, bob, statements):
     for i in range(30):
         messenger.insert_message(bob.id, alice.id, f"message {i}")
     assert queries_for_history() == short
+
+
+def test_history_does_not_scan_every_message(alice, bob, statements):
+    alice.history(bob)
+    query = next(sql for sql in statements if "FROM messages" in sql)
+    with messenger.db() as conn:
+        plan = [row["detail"] for row in conn.execute("EXPLAIN QUERY PLAN " + query)]
+    assert not any(step.startswith("SCAN m") for step in plan), plan

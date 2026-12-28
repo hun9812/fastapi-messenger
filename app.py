@@ -82,6 +82,9 @@ def init_db() -> None:
                 created_at TEXT NOT NULL
             );
 
+            CREATE INDEX IF NOT EXISTS idx_messages_conversation
+                ON messages (sender_id, receiver_id);
+
             CREATE TABLE IF NOT EXISTS files (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 sender_id INTEGER NOT NULL,
