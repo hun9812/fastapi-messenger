@@ -42,3 +42,16 @@ def test_ollama_answers_in_its_own_conversation(alice, monkeypatch):
     question, answer = alice.history("ollama")
     assert (question["sender_name"], question["receiver_name"], question["is_ai"]) == ("alice", "Ollama", False)
     assert (answer["sender_name"], answer["receiver_name"], answer["is_ai"]) == ("Ollama", "alice", True)
+
+
+def test_a_longer_history_does_not_need_more_queries(alice, bob, statements):
+    def queries_for_history() -> int:
+        statements.clear()
+        alice.history(bob)
+        return len(statements)
+
+    messenger.insert_message(alice.id, bob.id, "first")
+    short = queries_for_history()
+    for i in range(30):
+        messenger.insert_message(bob.id, alice.id, f"message {i}")
+    assert queries_for_history() == short

@@ -1,3 +1,5 @@
+import sqlite3
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -68,3 +70,18 @@ def bob(client) -> User:
 @pytest.fixture
 def carol(client) -> User:
     return User(client, "carol")
+
+
+@pytest.fixture
+def statements(monkeypatch) -> list[str]:
+    """Collect every SQL statement that runs from here on."""
+    seen: list[str] = []
+    connect = sqlite3.connect
+
+    def traced(*args, **kwargs) -> sqlite3.Connection:
+        conn = connect(*args, **kwargs)
+        conn.set_trace_callback(seen.append)
+        return conn
+
+    monkeypatch.setattr(sqlite3, "connect", traced)
+    return seen

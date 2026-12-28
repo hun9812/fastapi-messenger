@@ -7,8 +7,8 @@ import json
 import os
 import sqlite3
 import uuid
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -48,10 +48,16 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def db() -> sqlite3.Connection:
+@contextmanager
+def db() -> Iterator[sqlite3.Connection]:
+    """Open a connection, commit or roll back at the end, and close it."""
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
-    return conn
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
 
 
 def init_db() -> None:
@@ -262,27 +268,34 @@ def api_users(request: Request) -> JSONResponse:
     return JSONResponse({"users": users})
 
 
+# Ollama has no row in users, so its name comes back as NULL.
+MESSAGE_QUERY = """
+    SELECT m.id, m.sender_id, m.receiver_id, m.content, m.is_ai, m.created_at,
+           sender.username AS sender_name,
+           receiver.username AS receiver_name,
+           f.id AS file_id, f.original_name AS file_name, f.size AS file_size
+    FROM messages AS m
+    LEFT JOIN users AS sender ON sender.id = m.sender_id
+    LEFT JOIN users AS receiver ON receiver.id = m.receiver_id
+    LEFT JOIN files AS f ON f.id = m.file_id
+"""
+
+
 def message_to_dict(row: sqlite3.Row) -> dict[str, Any]:
-    sender_name = OLLAMA_NAME if row["sender_id"] == OLLAMA_ID else get_user_by_id(row["sender_id"])["username"]
-    receiver_user = get_user_by_id(row["receiver_id"]) if row["receiver_id"] != OLLAMA_ID else None
-    receiver_name = OLLAMA_NAME if row["receiver_id"] == OLLAMA_ID else receiver_user["username"]
     file_info = None
     if row["file_id"] is not None:
-        with db() as conn:
-            file_row = conn.execute("SELECT id, original_name, size FROM files WHERE id = ?", (row["file_id"],)).fetchone()
-        if file_row:
-            file_info = {
-                "id": file_row["id"],
-                "name": file_row["original_name"],
-                "size": file_row["size"],
-                "url": f"/download/{file_row['id']}",
-            }
+        file_info = {
+            "id": row["file_id"],
+            "name": row["file_name"],
+            "size": row["file_size"],
+            "url": f"/download/{row['file_id']}",
+        }
     return {
         "id": row["id"],
         "sender_id": row["sender_id"],
         "receiver_id": row["receiver_id"],
-        "sender_name": sender_name,
-        "receiver_name": receiver_name,
+        "sender_name": row["sender_name"] or OLLAMA_NAME,
+        "receiver_name": row["receiver_name"] or OLLAMA_NAME,
         "content": row["content"],
         "file": file_info,
         "is_ai": bool(row["is_ai"]),
@@ -302,11 +315,11 @@ def api_history(peer: str, request: Request) -> JSONResponse:
             raise HTTPException(status_code=404, detail="User not found")
     with db() as conn:
         rows = conn.execute(
-            """
-            SELECT * FROM messages
-            WHERE (sender_id = ? AND receiver_id = ?)
-               OR (sender_id = ? AND receiver_id = ?)
-            ORDER BY id ASC
+            MESSAGE_QUERY
+            + """
+            WHERE (m.sender_id = ? AND m.receiver_id = ?)
+               OR (m.sender_id = ? AND m.receiver_id = ?)
+            ORDER BY m.id
             """,
             (current_id, peer_id, peer_id, current_id),
         ).fetchall()
@@ -322,7 +335,7 @@ def insert_message(sender_id: int, receiver_id: int, content: str, file_id: int 
             """,
             (sender_id, receiver_id, content, file_id, int(is_ai), now_iso()),
         )
-        row = conn.execute("SELECT * FROM messages WHERE id = ?", (cur.lastrowid,)).fetchone()
+        row = conn.execute(MESSAGE_QUERY + "WHERE m.id = ?", (cur.lastrowid,)).fetchone()
     return message_to_dict(row)
 
 
