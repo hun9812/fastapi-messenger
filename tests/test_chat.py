@@ -1,3 +1,6 @@
+import threading
+import time
+
 import pytest
 
 import app as messenger
@@ -57,6 +60,38 @@ def test_ollama_answers_in_its_own_conversation(alice, monkeypatch):
     question, answer = alice.history("ollama")
     assert (question["sender_name"], question["receiver_name"], question["is_ai"]) == ("alice", "Ollama", False)
     assert (answer["sender_name"], answer["receiver_name"], answer["is_ai"]) == ("Ollama", "alice", True)
+
+
+def test_a_slow_ollama_answer_does_not_hold_up_other_messages(alice, bob, monkeypatch):
+    answer_now = threading.Event()
+
+    def slow_model(prompt: str) -> str:
+        answer_now.wait(timeout=5)
+        return "late answer"
+
+    monkeypatch.setattr(messenger, "call_ollama", slow_model)
+    with alice.connect() as from_alice, bob.connect() as to_bob:
+        from_alice.send_json({"type": "chat", "receiver": "ollama", "content": "question"})
+        from_alice.send_json({"type": "chat", "receiver": bob.id, "content": "still there?"})
+        assert receive(to_bob)["message"]["content"] == "still there?"
+        assert [message["content"] for message in alice.history("ollama")] == ["question"]
+
+        answer_now.set()
+        contents = [receive(from_alice)["message"]["content"] for _ in range(3)]
+        assert contents == ["question", "still there?", "late answer"]
+
+
+def test_ollama_answers_in_the_order_of_the_questions(alice, monkeypatch):
+    def model(prompt: str) -> str:
+        time.sleep(0.2 if prompt == "long" else 0)
+        return f"answer to {prompt}"
+
+    monkeypatch.setattr(messenger, "call_ollama", model)
+    with alice.connect() as socket:
+        socket.send_json({"type": "chat", "receiver": "ollama", "content": "long"})
+        socket.send_json({"type": "chat", "receiver": "ollama", "content": "short"})
+        contents = [receive(socket)["message"]["content"] for _ in range(4)]
+    assert contents == ["long", "short", "answer to long", "answer to short"]
 
 
 def test_a_longer_history_does_not_need_more_queries(alice, bob, statements):

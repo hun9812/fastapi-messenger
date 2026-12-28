@@ -7,6 +7,7 @@ import json
 import os
 import sqlite3
 import uuid
+from collections import defaultdict
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timezone
@@ -76,6 +77,8 @@ class Connections:
 
 
 connections = Connections()
+ollama_locks: defaultdict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
+background_tasks: set[asyncio.Task[None]] = set()
 
 
 def now_iso() -> str:
@@ -490,6 +493,13 @@ def call_ollama(prompt: str) -> str:
         return f"Ollama is not available right now. Start it with 'ollama serve' and pull the model with 'ollama pull llama3.2:3b'. Error: {exc}"
 
 
+async def answer_with_ollama(user_id: int, prompt: str) -> None:
+    """Deliver the model's answer. The lock keeps one user's answers in the order of the questions."""
+    async with ollama_locks[user_id]:
+        answer = await asyncio.to_thread(call_ollama, prompt)
+        await deliver_message(insert_message(OLLAMA_ID, user_id, answer, is_ai=True))
+
+
 async def websocket_user(websocket: WebSocket) -> sqlite3.Row | None:
     token = websocket.cookies.get(SESSION_COOKIE)
     if not token:
@@ -536,8 +546,10 @@ async def handle_chat(websocket: WebSocket, user_id: int, raw: str | None) -> No
 
     await deliver_message(insert_message(user_id, receiver_id, content))
     if receiver_id == OLLAMA_ID:
-        answer = await asyncio.to_thread(call_ollama, content)
-        await deliver_message(insert_message(OLLAMA_ID, user_id, answer, is_ai=True))
+        # An answer can take a minute. Waiting for it here would hold up this user's other messages.
+        task = asyncio.create_task(answer_with_ollama(user_id, content))
+        background_tasks.add(task)  # the event loop alone does not keep a task alive
+        task.add_done_callback(background_tasks.discard)
 
 
 @app.websocket("/ws")

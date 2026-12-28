@@ -56,6 +56,7 @@ def receive(socket, kind: str = "message") -> dict:
 def client(tmp_path, monkeypatch):
     monkeypatch.setattr(messenger, "DB_PATH", tmp_path / "chat.db")
     monkeypatch.setattr(messenger, "UPLOAD_DIR", tmp_path / "uploads")
+    messenger.ollama_locks.clear()  # every test runs in its own event loop
     with TestClient(messenger.app) as client:
         yield client
 
