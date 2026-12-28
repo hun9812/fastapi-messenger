@@ -5,18 +5,20 @@ import hmac
 import html
 import json
 import os
+import secrets
 import sqlite3
 import uuid
 from collections import defaultdict
 from collections.abc import AsyncIterator, Iterator
-from contextlib import asynccontextmanager, contextmanager
-from datetime import datetime, timezone
+from contextlib import asynccontextmanager, contextmanager, suppress
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from urllib import error as urlerror
 from urllib import parse, request
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.requests import HTTPConnection
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -28,6 +30,7 @@ TEMPLATE_DIR = BASE_DIR / "templates"
 STATIC_DIR = BASE_DIR / "static"
 
 SESSION_COOKIE = "messenger_session"
+SESSION_LIFETIME = timedelta(days=7)
 OLLAMA_ID = 0
 OLLAMA_NAME = "Ollama"
 
@@ -40,8 +43,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(title="Messenger", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
-
-sessions: dict[str, int] = {}
 
 
 class Connections:
@@ -75,6 +76,13 @@ class Connections:
     async def broadcast(self, event: dict[str, Any]) -> None:
         await self.send(set(self._sockets), event)
 
+    async def close_login(self, user_id: int, token: str) -> None:
+        """Close the tabs that were opened with this login."""
+        for websocket in list(self._sockets.get(user_id, ())):
+            if websocket.cookies.get(SESSION_COOKIE) == token:
+                with suppress(RuntimeError, WebSocketDisconnect):  # the tab may be closing already
+                    await websocket.close(code=1008)
+
 
 connections = Connections()
 ollama_locks: defaultdict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
@@ -107,6 +115,12 @@ def init_db() -> None:
                 username TEXT UNIQUE NOT NULL,
                 password_hash TEXT NOT NULL,
                 created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS sessions (
+                token_hash TEXT PRIMARY KEY,
+                user_id INTEGER NOT NULL,
+                expires_at TEXT NOT NULL
             );
 
             CREATE TABLE IF NOT EXISTS messages (
@@ -171,19 +185,28 @@ def render_template(name: str, **context: Any) -> HTMLResponse:
     return HTMLResponse(text)
 
 
-def get_session_user_id(request: Request) -> int | None:
-    token = request.cookies.get(SESSION_COOKIE)
+def hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def session_user(connection: HTTPConnection) -> sqlite3.Row | None:
+    """Return the logged-in user behind a request or a WebSocket, or None."""
+    token = connection.cookies.get(SESSION_COOKIE)
     if not token:
         return None
-    return sessions.get(token)
+    with db() as conn:
+        return conn.execute(
+            """
+            SELECT users.id, users.username
+            FROM sessions JOIN users ON users.id = sessions.user_id
+            WHERE sessions.token_hash = ? AND sessions.expires_at > ?
+            """,
+            (hash_token(token), now_iso()),
+        ).fetchone()
 
 
 def require_user(request: Request) -> sqlite3.Row:
-    user_id = get_session_user_id(request)
-    if user_id is None:
-        raise HTTPException(status_code=401, detail="Login required")
-    with db() as conn:
-        user = conn.execute("SELECT id, username FROM users WHERE id = ?", (user_id,)).fetchone()
+    user = session_user(request)
     if not user:
         raise HTTPException(status_code=401, detail="Login required")
     return user
@@ -211,18 +234,42 @@ def find_contact(contact: str) -> int | None:
 
 
 def create_session(user_id: int) -> str:
-    token = uuid.uuid4().hex
-    sessions[token] = user_id
+    """Start a login. Only a hash of the token is stored, so reading the database gives no access."""
+    token = secrets.token_urlsafe(32)
+    expires_at = (datetime.now(timezone.utc) + SESSION_LIFETIME).isoformat(timespec="seconds")
+    with db() as conn:
+        conn.execute("DELETE FROM sessions WHERE expires_at <= ?", (now_iso(),))
+        conn.execute(
+            "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)",
+            (hash_token(token), user_id, expires_at),
+        )
     return token
+
+
+def end_session(token: str) -> None:
+    with db() as conn:
+        conn.execute("DELETE FROM sessions WHERE token_hash = ?", (hash_token(token),))
 
 
 def redirect(path: str) -> RedirectResponse:
     return RedirectResponse(path, status_code=303)
 
 
+def log_in(user_id: int) -> RedirectResponse:
+    response = redirect("/messenger")
+    response.set_cookie(
+        SESSION_COOKIE,
+        create_session(user_id),
+        max_age=int(SESSION_LIFETIME.total_seconds()),
+        httponly=True,
+        samesite="lax",
+    )
+    return response
+
+
 @app.get("/")
 def index(request: Request) -> RedirectResponse:
-    if get_session_user_id(request):
+    if session_user(request):
         return redirect("/messenger")
     return redirect("/login")
 
@@ -247,9 +294,7 @@ def signup(username: str = Form(...), password: str = Form(...)):
     except sqlite3.IntegrityError:
         return render_template("signup.html", error="That username is already taken.")
 
-    response = redirect("/messenger")
-    response.set_cookie(SESSION_COOKIE, create_session(user_id), httponly=True, samesite="lax")
-    return response
+    return log_in(user_id)
 
 
 @app.get("/login")
@@ -263,16 +308,16 @@ def login(username: str = Form(...), password: str = Form(...)):
     if not user or not verify_password(password, user["password_hash"]):
         return render_template("login.html", error="Invalid username or password.")
 
-    response = redirect("/messenger")
-    response.set_cookie(SESSION_COOKIE, create_session(int(user["id"])), httponly=True, samesite="lax")
-    return response
+    return log_in(int(user["id"]))
 
 
 @app.post("/logout")
-def logout(request: Request) -> RedirectResponse:
-    token = request.cookies.get(SESSION_COOKIE)
-    if token:
-        sessions.pop(token, None)
+async def logout(request: Request) -> RedirectResponse:
+    user = session_user(request)
+    if user:
+        token = request.cookies[SESSION_COOKIE]
+        end_session(token)
+        await connections.close_login(int(user["id"]), token)
     response = redirect("/login")
     response.delete_cookie(SESSION_COOKIE)
     return response
@@ -280,10 +325,7 @@ def logout(request: Request) -> RedirectResponse:
 
 @app.get("/messenger")
 def messenger(request: Request):
-    user_id = get_session_user_id(request)
-    if user_id is None:
-        return redirect("/login")
-    user = get_user_by_id(user_id)
+    user = session_user(request)
     if not user:
         return redirect("/login")
     return render_template("messenger.html", username=user["username"], user_id=user["id"])
@@ -500,16 +542,6 @@ async def answer_with_ollama(user_id: int, prompt: str) -> None:
         await deliver_message(insert_message(OLLAMA_ID, user_id, answer, is_ai=True))
 
 
-async def websocket_user(websocket: WebSocket) -> sqlite3.Row | None:
-    token = websocket.cookies.get(SESSION_COOKIE)
-    if not token:
-        return None
-    user_id = sessions.get(token)
-    if user_id is None:
-        return None
-    return get_user_by_id(user_id)
-
-
 def parse_chat(raw: str | None) -> tuple[str, str]:
     """Return the receiver and the content of a chat message. Raise ValueError if it is not one."""
     try:
@@ -554,7 +586,7 @@ async def handle_chat(websocket: WebSocket, user_id: int, raw: str | None) -> No
 
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket) -> None:
-    user = await websocket_user(websocket)
+    user = session_user(websocket)
     if not user:
         await websocket.close(code=1008)
         return

@@ -66,6 +66,10 @@ async function loadWeather() {
 
 async function loadUsers() {
   const response = await fetch("/api/users");
+  if (response.status === 401) {
+    location.href = "/login";
+    return;
+  }
   if (!response.ok) return;
   const data = await response.json();
   userList.innerHTML = "";
@@ -112,9 +116,11 @@ function selectPeer(user) {
 
 async function loadHistory() {
   if (!selectedPeer) return;
-  const response = await fetch(`/api/history/${selectedPeer}`);
+  const peer = selectedPeer;
+  const response = await fetch(`/api/history/${peer}`);
   if (!response.ok) return;
   const data = await response.json();
+  if (peer !== selectedPeer) return;
   renderMessages(data.messages);
 }
 
@@ -164,10 +170,11 @@ function connectSocket() {
   socket.addEventListener("open", () => {
     connectionState.textContent = "Online";
     loadUsers();
+    loadHistory();
   });
   socket.addEventListener("close", () => {
     connectionState.textContent = "Disconnected";
-    setTimeout(connectSocket, 1500);
+    setTimeout(reconnect, 1500);
   });
   socket.addEventListener("message", (event) => {
     const data = JSON.parse(event.data);
@@ -175,6 +182,15 @@ function connectSocket() {
     if (data.type === "message") addMessage(data.message);
     if (data.type === "error") alert(data.message);
   });
+}
+
+async function reconnect() {
+  try {
+    await loadUsers(); // goes to the login page if the session is over
+  } catch (error) {
+    // The server is still away. connectSocket fails too and schedules the next try.
+  }
+  connectSocket();
 }
 
 chatForm.addEventListener("submit", (event) => {
