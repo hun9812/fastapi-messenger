@@ -15,7 +15,6 @@ from contextlib import asynccontextmanager, contextmanager, suppress
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, BinaryIO
-from urllib import error as urlerror
 from urllib import parse, request
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
@@ -503,34 +502,17 @@ def weather(request_obj: Request) -> JSONResponse:
         {
             "latitude": "37.5665",
             "longitude": "126.9780",
-            "current": "temperature_2m,weather_code,wind_speed_10m",
+            "current": "temperature_2m,wind_speed_10m",
             "timezone": "Asia/Seoul",
         }
     )
-    url = f"https://api.open-meteo.com/v1/forecast?{query}"
     try:
-        with request.urlopen(url, timeout=6) as response:
-            payload = json.loads(response.read().decode("utf-8"))
-        current = payload.get("current", {})
-        return JSONResponse(
-            {
-                "city": "Seoul",
-                "temperature": current.get("temperature_2m"),
-                "wind": current.get("wind_speed_10m"),
-                "weather_code": current.get("weather_code"),
-                "source": "Open-Meteo",
-            }
-        )
-    except (urlerror.URLError, TimeoutError, json.JSONDecodeError):
-        return JSONResponse(
-            {
-                "city": "Seoul",
-                "temperature": "N/A",
-                "wind": "N/A",
-                "weather_code": "N/A",
-                "source": "Open-Meteo fallback, API unreachable",
-            }
-        )
+        with request.urlopen(f"https://api.open-meteo.com/v1/forecast?{query}", timeout=6) as response:
+            current = json.load(response)["current"]
+            temperature, wind = current["temperature_2m"], current["wind_speed_10m"]
+    except (OSError, ValueError, KeyError) as exc:
+        raise HTTPException(status_code=502, detail="The weather service did not answer.") from exc
+    return JSONResponse({"city": "Seoul", "temperature": temperature, "wind": wind, "source": "Open-Meteo"})
 
 
 def call_ollama(prompt: str) -> str:

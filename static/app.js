@@ -46,21 +46,22 @@ function formatBytes(bytes) {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
+function formatTime(isoTime) {
+  return new Date(isoTime).toLocaleString([], { dateStyle: "short", timeStyle: "short" });
+}
+
 async function loadWeather() {
   try {
     const response = await fetch("/api/weather");
+    if (!response.ok) throw new Error(`weather: ${response.status}`);
     const data = await response.json();
-    if (!response.ok || data.error) {
-      weatherBox.textContent = data.error || "Weather unavailable";
-      return;
-    }
     weatherBox.innerHTML = `
-      <span>Seoul: ${escapeHtml(data.temperature)}C</span>
+      <span>${escapeHtml(data.city)}: ${escapeHtml(data.temperature)}°C</span>
       <span>Wind ${escapeHtml(data.wind)} km/h</span>
       <span>${escapeHtml(data.source)}</span>
     `;
   } catch (error) {
-    weatherBox.textContent = "Weather unavailable";
+    weatherBox.remove(); // the chat works without it
   }
 }
 
@@ -158,7 +159,7 @@ function addMessage(message) {
   item.innerHTML = `
     <div>${escapeHtml(message.content)}</div>
     ${fileLink}
-    <small>${escapeHtml(message.sender_name)} - ${escapeHtml(message.created_at)}</small>
+    <small>${escapeHtml(message.sender_name)} - ${escapeHtml(formatTime(message.created_at))}</small>
   `;
   messagesEl.appendChild(item);
   messagesEl.scrollTop = messagesEl.scrollHeight;
