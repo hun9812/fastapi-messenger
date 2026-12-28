@@ -232,11 +232,6 @@ input {
   color: #a46a00;
 }
 
-.video-avatar {
-  background: #dcfce7;
-  color: #16803b;
-}
-
 .muted-avatar {
   background: #eef2f7;
   color: #8090a3;
@@ -293,7 +288,6 @@ input {
   gap: 14px;
 }
 
-.peer-summary h1,
 .peer-summary h2 {
   margin: 0;
   font-size: 21px;
@@ -452,77 +446,6 @@ input {
   background: #eef4ff;
 }
 
-.video-room-page {
-  min-height: 100vh;
-  background: #101725;
-  color: #fff;
-}
-
-.video-room-header {
-  height: 72px;
-  padding: 10px 22px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  background: #fff;
-  color: var(--text);
-  border-bottom: 1px solid var(--line);
-}
-
-.stream-stage {
-  padding: 28px;
-}
-
-.stream-card {
-  width: min(860px, calc(100vw - 56px));
-  margin: 0 auto;
-  padding: 24px;
-  border-radius: 18px;
-  background: #1f2937;
-}
-
-.stream-card h2 {
-  margin: 0 0 18px;
-  font-size: 26px;
-}
-
-.video-frame {
-  position: relative;
-  aspect-ratio: 16 / 9;
-  border-radius: 12px;
-  overflow: hidden;
-  background: #000;
-}
-
-.video-frame video,
-.video-fallback {
-  width: 100%;
-  height: 100%;
-}
-
-.video-fallback {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  gap: 10px;
-  text-align: center;
-  background: linear-gradient(135deg, #111827, #24324a);
-}
-
-.video-fallback strong {
-  font-size: 28px;
-}
-
-.video-fallback span {
-  color: #cbd5e1;
-}
-
-.video-fallback.hidden {
-  display: none;
-}
-
 @media (max-width: 860px) {
   .app-shell {
     grid-template-columns: 1fr;
@@ -532,8 +455,7 @@ input {
     min-height: auto;
   }
 
-  .chat-header,
-  .video-room-header {
+  .chat-header {
     height: auto;
     flex-wrap: wrap;
   }

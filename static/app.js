@@ -30,7 +30,6 @@ function escapeHtml(value) {
 
 function initials(name) {
   if (name === "Ollama") return "O";
-  if (name.includes("Live Stream")) return "HL";
   const parts = name.trim().split(/\s+/);
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
@@ -38,7 +37,6 @@ function initials(name) {
 
 function avatarClass(user) {
   if (user.is_ai) return "ai-avatar";
-  if (user.is_video) return "video-avatar";
   return "user-avatar";
 }
 
@@ -95,10 +93,6 @@ async function loadUsers() {
 }
 
 function selectPeer(user) {
-  if (user.is_video) {
-    location.href = "/video";
-    return;
-  }
   selectedPeer = user.id;
   selectedPeerName = user.username;
   selectedPeerMeta = user;

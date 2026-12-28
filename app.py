@@ -21,17 +21,15 @@ from fastapi.staticfiles import StaticFiles
 BASE_DIR = Path(__file__).resolve().parent
 DB_PATH = BASE_DIR / "chat.db"
 UPLOAD_DIR = BASE_DIR / "uploads"
-VIDEO_DIR = BASE_DIR / "videos"
 TEMPLATE_DIR = BASE_DIR / "templates"
 STATIC_DIR = BASE_DIR / "static"
 
-SESSION_COOKIE = "hw5_session"
+SESSION_COOKIE = "messenger_session"
 OLLAMA_ID = 0
 OLLAMA_NAME = "Ollama"
 
-app = FastAPI(title="HW5 Messenger")
+app = FastAPI(title="Messenger")
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
-app.mount("/videos", StaticFiles(directory=VIDEO_DIR), name="videos")
 
 sessions: dict[str, int] = {}
 online_connections: dict[int, WebSocket] = {}
@@ -49,7 +47,6 @@ def db() -> sqlite3.Connection:
 
 def init_db() -> None:
     UPLOAD_DIR.mkdir(exist_ok=True)
-    VIDEO_DIR.mkdir(exist_ok=True)
     with db() as conn:
         conn.executescript(
             """
@@ -231,16 +228,6 @@ def messenger(request: Request):
     return render_template("messenger.html", username=user["username"], user_id=user["id"])
 
 
-@app.get("/video")
-def video_page(request: Request):
-    user_id = get_session_user_id(request)
-    if user_id is None:
-        return redirect("/login")
-    has_video = "yes" if (VIDEO_DIR / "sample.mp4").exists() else "no"
-    note = "" if has_video == "yes" else "Place a prepared video file at videos/sample.mp4."
-    return render_template("video.html", has_video=has_video, video_note=note)
-
-
 @app.get("/api/users")
 def api_users(request: Request) -> JSONResponse:
     current = require_user(request)
@@ -254,7 +241,6 @@ def api_users(request: Request) -> JSONResponse:
             "online": row["id"] in online_connections,
             "is_self": row["id"] == current["id"],
             "is_ai": False,
-            "is_video": False,
         }
         for row in rows
     ]
@@ -267,19 +253,6 @@ def api_users(request: Request) -> JSONResponse:
             "online": True,
             "is_self": False,
             "is_ai": True,
-            "is_video": False,
-        },
-    )
-    users.insert(
-        1,
-        {
-            "id": "video",
-            "username": "HW4 Live Stream Room",
-            "subtitle": "Server video stream available",
-            "online": True,
-            "is_self": False,
-            "is_ai": False,
-            "is_video": True,
         },
     )
     return JSONResponse({"users": users})

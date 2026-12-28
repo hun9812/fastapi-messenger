@@ -1,0 +1,12 @@
+__pycache__/
+.pytest_cache/
+.venv/
+
+# created while the servers run
+chat.db*
+chat_users.db
+uploads/
+
+# tcp-chat build output
+*.class
+tcp-chat/chat_client
